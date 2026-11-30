@@ -82,7 +82,13 @@ module.exports = async (req, res) => {
       .filter((d) => nightCounts[d] >= units)
       .sort();
 
-    res.status(200).json({ units, from, to, fullyBookedDates });
+    // nightCounts: quantas reservas ativas já existem em cada noite desse
+    // período (pode ter "buracos" — noites sem nenhuma reserva simplesmente
+    // não aparecem aqui). Antes a gente só devolvia o resultado final
+    // (cheio ou não); agora devolve também esse detalhe por noite, pra
+    // quarto.html poder mostrar quantas unidades ainda restam disponíveis
+    // (não só um "lotado"/"disponível" no limite).
+    res.status(200).json({ units, from, to, fullyBookedDates, nightCounts });
   } catch (err) {
     console.error("room-availability error:", err);
     res.status(500).json({ error: "Não foi possível checar a disponibilidade agora." });
