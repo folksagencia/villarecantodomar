@@ -23,7 +23,18 @@
   </div>
 </header>
 
-<div class="container-narrow" id="page" style="padding-top:28px;padding-bottom:60px;">
+<!-- min-height: enquanto os dados da reserva ainda não chegaram (fetch
+     assíncrono em init()), esta div só tem o spinner de "Carregando...",
+     bem mais baixa que a página final com o QR Code do Pix. Sem essa
+     reserva de altura, o iframe (que reporta sua altura pro WordPress por
+     fora) encolhia bastante nesse meio tempo e só voltava a crescer quando
+     os dados terminavam de chegar — num celular com conexão mais lenta,
+     isso dava tempo da página inteira encolher de verdade por um instante,
+     e o navegador, sem ter mais pra onde rolar, empurrava a pessoa lá pra
+     baixo. Reservando desde já uma altura parecida com a da página
+     completa, essa variação de altura fica bem menor e o problema
+     praticamente some. -->
+<div class="container-narrow" id="page" style="padding-top:28px;padding-bottom:60px;min-height:70vh;">
   <div class="empty-state"><span class="spinner"></span><p>Carregando sua reserva…</p></div>
 </div>
 
@@ -260,6 +271,7 @@ init();
     window.parent.postMessage({ villaReservaAltura: altura }, '*');
   }
   window.addEventListener('load', enviarAltura);
+  window.addEventListener('pageshow', enviarAltura);
   var obs = new MutationObserver(enviarAltura);
   obs.observe(document.body, { childList: true, subtree: true });
   setTimeout(enviarAltura, 300);
@@ -278,9 +290,19 @@ init();
   // rolar é o WordPress por fora (não dependemos mais do
   // document.referrer aqui, porque o Safari do iPhone costuma apagar
   // essa informação dentro de iframes de outro domínio).
-  window.addEventListener('load', function () {
+  //
+  // Adicionado também o "pageshow" (igual já existia no quarto.html e no
+  // index.html): em alguns celulares, voltar pra uma página já vista pode
+  // restaurá-la de uma memória própria do navegador (bfcache), e nesse
+  // caso o "load" não dispara de novo — só o "pageshow". Sem isso aqui,
+  // esse tipo de retorno a esta página específica (ex: usando o botão
+  // voltar do navegador depois de sair dela) nunca pedia a rolagem pro
+  // topo.
+  function avisarRolagem() {
     window.parent.postMessage({ villaScrollToTop: true }, '*');
-  });
+  }
+  window.addEventListener('load', avisarRolagem);
+  window.addEventListener('pageshow', avisarRolagem);
 })();
 </script>
 </body>

@@ -97,6 +97,12 @@ async function init() {
 }
 
 let fullyBookedSet = new Set();
+// nightCounts: quantas reservas ativas já existem em cada noite (mesmo
+// formato que a API devolve); roomUnits: quantas unidades físicas essa
+// acomodação tem no total. Junto, dá pra mostrar "restam X unidades" em
+// vez de só um "lotado"/"disponível" no limite (ver remainingUnitsFor).
+let nightCounts = {};
+let roomUnits = 1;
 
 async function loadAvailability() {
   try {
@@ -104,12 +110,27 @@ async function loadAvailability() {
     const data = await res.json();
     if (res.ok && Array.isArray(data.fullyBookedDates)) {
       fullyBookedSet = new Set(data.fullyBookedDates);
+      nightCounts = data.nightCounts && typeof data.nightCounts === "object" ? data.nightCounts : {};
+      roomUnits = Math.max(1, Number(data.units) || 1);
       if (lastStay) recalculate(); // reavalia caso as datas já escolhidas tenham acabado de lotar
     }
   } catch (e) {
     console.warn("Não foi possível checar disponibilidade agora:", e);
     // Não impede o uso do site — o servidor confere de novo na hora de reservar.
   }
+}
+
+// Quantas unidades dessa acomodação ainda sobram livres na noite mais
+// concorrida do período escolhido (ex: numa estadia de 3 noites, se uma
+// delas já tem mais reservas que as outras, é essa que manda — não dá pra
+// fechar a estadia inteira se faltar vaga em uma noite só no meio dela).
+function remainingUnitsFor(stay) {
+  let piorCaso = 0;
+  stay.nightly.forEach((n) => {
+    const ocupado = nightCounts[n.date] || 0;
+    if (ocupado > piorCaso) piorCaso = ocupado;
+  });
+  return Math.max(0, roomUnits - piorCaso);
 }
 
 function findNextAvailableRange(nightsCount, searchFromDate) {
@@ -375,6 +396,19 @@ async function recalculate() {
     return;
   }
 
+  // Só mostra a quantidade de unidades restantes quando a acomodação tem
+  // mais de uma unidade (roomUnits > 1) — com só 1 unidade, isso seria só
+  // repetir a mesma informação do aviso de "lotação cheia" acima, que já
+  // cobre esse caso sozinho.
+  const unidadesRestantes = remainingUnitsFor(stay);
+  const avisoUnidadesHtml = roomUnits > 1
+    ? `<div class="price-summary-deposit" style="margin-top:4px;">${
+        unidadesRestantes <= 2
+          ? `<strong>Restam ${unidadesRestantes} unidade(s)</strong> disponíveis nessas datas — garanta já a sua.`
+          : `${unidadesRestantes} de ${roomUnits} unidades disponíveis nessas datas.`
+      }</div>`
+    : "";
+
   summary.innerHTML = `
     <div class="alert alert-info price-summary">
       <div class="price-summary-top">
@@ -382,6 +416,7 @@ async function recalculate() {
         <span>Total: <strong>${formatBRL(stay.totalPrice)}</strong></span>
       </div>
       <div class="price-summary-deposit">Sinal (30%) hoje: <strong>${formatBRL(stay.depositAmount)}</strong></div>
+      ${avisoUnidadesHtml}
     </div>
   `;
 }
@@ -544,30 +579,6 @@ init();
 <script>
 (function () {
   if (window.self === window.top) return;
-  // O iframe do sistema de reservas não tem rolagem própria — a altura
-  // dele é que se ajusta ao conteúdo (bloco acima). Por isso, quando a
-  // pessoa clica num quarto vindo da lista, é a página WordPress de fora
-  // que precisa rolar até o topo do iframe; senão ela continua vendo o
-  // mesmo trecho vertical da tela de antes, agora mostrando um pedaço no
-  // meio do conteúdo novo (geralmente a altura do formulário) em vez das
-  // fotos do quarto. Avisamos sempre, a cada carregamento desta página —
-  // quem decide se é hora de rolar (e rola com cuidado pra não
-  // incomodar) é o WordPress por fora, que sabe distinguir o primeiro
-  // carregamento do sistema de reservas (ex: link compartilhado direto
-  // pra um quarto) de uma navegação feita depois de já estar na lista.
-  // (Versão anterior tentava decidir isso aqui, olhando o
-  // document.referrer — mas o Safari do iPhone costuma apagar essa
-  // informação dentro de iframes de outro domínio, então o aviso nunca
-  // saía daqui.)
-  //
-  // Importante acrescentado agora: além do "load" (primeira vez que esta
-  // página carrega de verdade), também escutamos "pageshow" — alguns
-  // navegadores (principalmente no celular) podem restaurar esta página
-  // de uma memória própria deles (bfcache) ao invés de carregá-la de
-  // novo de verdade quando você volta pra ela; nesse caso o "load" NÃO
-  // dispara de novo, só o "pageshow" — e sem isso, o aviso pra rolar pra
-  // cima nunca seria enviado nessas voltas, deixando a página de fora
-  // "esquecida" na posição antiga.
   function avisarRolagem() {
     window.parent.postMessage({ villaScrollToTop: true }, '*');
   }
