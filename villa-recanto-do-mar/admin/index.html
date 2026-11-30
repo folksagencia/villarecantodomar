@@ -53,6 +53,10 @@
 
     <p class="help-text">Quantas pessoas passaram por cada etapa antes de pagar o sinal — ajuda a ver onde elas desistem.</p>
     <div class="table-wrap" id="funnelTable"></div>
+
+    <h3 style="margin-top:36px;">Visitas e preenchimento por acomodação <span style="font-weight:400;color:var(--ink-600);font-size:0.85rem;">(mesmo período acima)</span></h3>
+    <p class="help-text">Quais acomodações estão recebendo mais visitas e mais gente começando a preencher os dados, pra ajudar a ver o que está chamando mais atenção.</p>
+    <div class="table-wrap" id="perRoomTable"></div>
   </main>
 </div>
 
@@ -154,6 +158,7 @@ async function loadDashboard() {
       .order("guest_marked_paid_at", { ascending: false }),
     viewsQuery,
     loadFunnelCounts(),
+    loadPerRoomStats(), // desenha a própria tabela sozinha (ver função abaixo) — não precisa do retorno aqui
   ]);
 
   const pending = pendingRes.data || [];
@@ -205,6 +210,73 @@ async function loadDashboard() {
         <tr><td>Começaram a reservar</td><td>${funnelCounts.iniciou_reserva}</td></tr>
         <tr><td>Chegaram a gerar o Pix</td><td>${funnelCounts.gerou_pix}</td></tr>
         <tr><td>Avisaram que pagaram</td><td>${funnelCounts.confirmou_envio_comprovante}</td></tr>
+      </tbody>
+    </table>
+  `;
+}
+
+// Quais acomodações estão recebendo mais visitas (room_views) e mais gente
+// começando a preencher os dados da reserva (funnel_events, estágio
+// "iniciou_reserva"), lado a lado — além da métrica geral que já existia
+// acima, pra dar pra ver o que está chamando mais atenção.
+async function loadPerRoomStats() {
+  const roomViewsQuery = villaSupabase.from("room_views").select("room_id").gte("viewed_at", currentRange.since);
+  if (currentRange.until) roomViewsQuery.lte("viewed_at", currentRange.until);
+
+  const startedQuery = villaSupabase.from("funnel_events").select("room_id").eq("stage", "iniciou_reserva").gte("created_at", currentRange.since);
+  if (currentRange.until) startedQuery.lte("created_at", currentRange.until);
+
+  const [roomsRes, viewsRes, startedRes] = await Promise.all([
+    villaSupabase.from("rooms").select("id,name").order("sort_order", { ascending: true }),
+    roomViewsQuery,
+    startedQuery,
+  ]);
+
+  const rooms = roomsRes.data || [];
+  const viewsByRoom = {};
+  (viewsRes.data || []).forEach((r) => { if (r.room_id) viewsByRoom[r.room_id] = (viewsByRoom[r.room_id] || 0) + 1; });
+  const startedByRoom = {};
+  (startedRes.data || []).forEach((r) => { if (r.room_id) startedByRoom[r.room_id] = (startedByRoom[r.room_id] || 0) + 1; });
+
+  const rows = rooms.map((room) => ({
+    name: room.name,
+    views: viewsByRoom[room.id] || 0,
+    started: startedByRoom[room.id] || 0,
+  }));
+
+  // Acomodações já excluídas do cadastro, mas que ainda têm eventos antigos
+  // registrados, entram como "Acomodação removida" — pra nenhuma visita
+  // desaparecer da contagem só porque o quarto não existe mais hoje.
+  const knownIds = new Set(rooms.map((r) => r.id));
+  const orphanIds = new Set();
+  (viewsRes.data || []).forEach((r) => { if (r.room_id && !knownIds.has(r.room_id)) orphanIds.add(r.room_id); });
+  (startedRes.data || []).forEach((r) => { if (r.room_id && !knownIds.has(r.room_id)) orphanIds.add(r.room_id); });
+  orphanIds.forEach((id) => {
+    rows.push({ name: "Acomodação removida", views: viewsByRoom[id] || 0, started: startedByRoom[id] || 0 });
+  });
+
+  rows.sort((a, b) => b.views - a.views);
+  renderPerRoomTable(rows);
+}
+
+function renderPerRoomTable(rows) {
+  const el = document.getElementById("perRoomTable");
+  const total = rows.reduce((sum, r) => sum + r.views + r.started, 0);
+  if (total === 0) {
+    el.innerHTML = '<div class="empty-state">Nenhuma visita registrada nesse período.</div>';
+    return;
+  }
+  el.innerHTML = `
+    <table>
+      <thead><tr><th>Acomodação</th><th>Visitas</th><th>Começaram a preencher</th></tr></thead>
+      <tbody>
+        ${rows.map((r) => `
+          <tr>
+            <td data-label="Acomodação">${esc(r.name)}</td>
+            <td data-label="Visitas">${r.views}</td>
+            <td data-label="Começaram a preencher">${r.started}</td>
+          </tr>
+        `).join("")}
       </tbody>
     </table>
   `;
